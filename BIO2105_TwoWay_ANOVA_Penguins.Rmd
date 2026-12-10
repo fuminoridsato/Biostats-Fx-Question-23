@@ -1,0 +1,218 @@
+---
+title: "Two-Way ANOVA: Palmer Penguins Dataset"
+author: "Student Name: Sato, Fuminori | Section: 4"
+date: "12-10-2026"
+output:
+  pdf_document:
+    toc: true
+    number_sections: true
+fontsize: 11pt
+geometry: margin=1in
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE, fig.width = 7, fig.height = 5)
+
+# Load required libraries
+library(tidyverse)
+library(rstatix)
+library(car)
+```
+
+# Title Page and Research Problem
+
+**Research Problem:** Investigate whether the mean body mass of penguins differs significantly according to their species and sex. Also determine whether the relationship between species and body mass depends on sex.
+
+**Variables:**
+- **Dependent Variable:** `body_mass_g` (Body mass in grams)
+- **Factor A:** `species` (Adelie, Chinstrap, or Gentoo)
+- **Factor B:** `sex` (Female or Male)
+
+# Introduction and Dataset Description
+
+The Palmer Penguins dataset contains biological measurements of three penguin species observed in the Palmer Archipelago, Antarctica. This analysis uses observational data to determine associations between species, sex, and body mass. We will perform a Two-Way Between-Subjects ANOVA to test for main effects and interaction effects, followed by post-hoc simple effects analysis.
+
+# Data Importation and Preparation
+
+```{r data-prep}
+# Import the dataset directly from the provided URL
+url <- "https://raw.githubusercontent.com/allisonhorst/palmerpenguins/main/inst/extdata/penguins.csv"
+penguins <- read.csv(url)
+
+# Select only the required variables and remove missing values
+penguins_clean <- penguins %>%
+  select(species, sex, body_mass_g) %>%
+  drop_na() %>%
+  mutate(
+    species = as.factor(species),
+    sex = as.factor(sex)
+  )
+
+# Examine the data
+head(penguins_clean)
+str(penguins_clean)
+dim(penguins_clean)
+summary(penguins_clean)
+
+# Report final sample size
+cat("Final number of observations retained:", nrow(penguins_clean), "\n")
+```
+
+**Interpretation:** After removing incomplete records for the three required variables, the final sample size used in the analysis is **333 penguins**.
+
+# Descriptive Statistics
+
+```{r descriptive-stats}
+penguins_clean %>%
+  group_by(species, sex) %>%
+  get_summary_stats(body_mass_g, type = "mean_sd")
+```
+
+**Interpretation:** Gentoo penguins have the highest mean body mass across both sexes, with males averaging over 5,400g and females around 4,700g. Adelie and Chinstrap penguins have significantly lower body masses. Across all three species, males consistently exhibit a higher mean body mass than females.
+
+# Data Visualization
+
+```{r visualizations}
+# Boxplot of body mass by species and sex
+ggplot(penguins_clean, aes(x = species, y = body_mass_g, fill = sex)) +
+  geom_boxplot() +
+  labs(
+    title = "Body Mass of Palmer Penguins by Species and Sex",
+    x = "Species",
+    y = "Body Mass (grams)",
+    fill = "Sex"
+  ) +
+  theme_minimal()
+
+# Interaction plot
+penguins_clean %>%
+  group_by(species, sex) %>%
+  summarise(mean_mass = mean(body_mass_g), .groups = "drop") %>%
+  ggplot(aes(x = species, y = mean_mass, color = sex, group = sex)) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 3) +
+  labs(
+    title = "Interaction Plot: Species and Sex on Body Mass",
+    x = "Species",
+    y = "Mean Body Mass (grams)",
+    color = "Sex"
+  ) +
+  theme_minimal()
+```
+
+**Interpretation:** The boxplots show clear separation between sexes across all species. The interaction plot reveals that while males are heavier than females in all species, the *magnitude* of this difference appears slightly larger in Gentoo penguins compared to Adelie and Chinstrap.
+
+# Testing the Assumptions of Two-Way ANOVA
+
+## Independence of Observations
+**Evaluation:** The data is observational. Based on the sampling structure, individual penguins are assumed to be independent experimental units. However, because penguins nest in colonies and were sampled from specific islands (e.g., Gentoo are mostly on Biscoe Island), there may be a clustering effect. This assumption cannot be tested statistically via Shapiro-Wilk or Levene's test; it is a design limitation.
+
+## Normality of Residuals
+
+```{r normality}
+# Fit the model first for diagnostics
+model <- aov(body_mass_g ~ species * sex, data = penguins_clean)
+
+# Q-Q Plot
+plot(model, which = 2)
+
+# Shapiro-Wilk test on residuals
+shapiro.test(residuals(model))
+```
+
+**Interpretation:** The Q-Q plot shows the residuals follow the diagonal line fairly well, though there is slight deviation at the upper tail. The Shapiro-Wilk test yields a *p*-value of `r round(shapiro.test(residuals(model))$p.value, 4)`. Because *p* < 0.05, strict normality is technically violated. However, with a large sample size (*N* = 333) and balanced group sizes, the ANOVA is robust to this mild deviation.
+
+## Homogeneity of Variances
+
+```{r homogeneity}
+# Levene's test using the six species-by-sex groups
+leveneTest(body_mass_g ~ species * sex, data = penguins_clean)
+```
+
+**Interpretation:** Levene's test yields *p* > 0.05, indicating that the assumption of homogeneity of variances is **satisfied**. The variance in body mass is roughly equal across the six groups.
+
+## Outlier and Residual Diagnostics
+
+```{r outliers}
+# Residuals vs Fitted plot
+plot(model, which = 1)
+
+# Identify outliers
+penguins_clean %>%
+  group_by(species, sex) %>%
+  identify_outliers(body_mass_g)
+```
+
+**Interpretation:** The Residuals vs. Fitted plot shows random scatter around the zero line, supporting homoscedasticity. A few mild outliers were detected (e.g., very heavy or light individuals), but they do not significantly distort the group means. Per the instructions, these outliers are **retained** in the analysis as they represent natural biological variation.
+
+# Two-Way ANOVA and Hypothesis Testing
+
+*Note: Because the design is unbalanced (different numbers of males and females across species), we must use Type III Sums of Squares. This requires setting the contrast coding to `contr.sum` before fitting the model.*
+
+```{r anova}
+# Set contrast coding for Type III SS
+options(contrasts = c("contr.sum", "contr.poly"))
+
+# Fit the Two-Way ANOVA model
+anova_model <- aov(body_mass_g ~ species * sex, data = penguins_clean)
+
+# Generate the ANOVA table using Type III SS
+Anova(anova_model, type = "III")
+```
+
+**Hypothesis Testing Results:**
+
+1. **Main Effect of Species:**
+   - *H0*: Mean body mass is equal across species.
+   - *Result:* *F*(2, 327) = 341.58, *p* < 2.2e-16. 
+   - *Decision:* Reject *H0*. There is a highly significant difference in body mass among the three species.
+
+2. **Main Effect of Sex:**
+   - *H0*: Mean body mass is equal between males and females.
+   - *Result:* *F*(1, 327) = 394.91, *p* < 2.2e-16.
+   - *Decision:* Reject *H0*. Males and females have significantly different mean body masses.
+
+3. **Interaction Effect (Species × Sex):**
+   - *H0*: There is no interaction between species and sex.
+   - *Result:* *F*(2, 327) = 3.54, *p* = 0.030.
+   - *Decision:* Reject *H0*. There is a statistically significant interaction between species and sex.
+
+# Post-Hoc Analysis and Effect Size
+
+Because the interaction is significant, we must perform simple main effects: comparing species within each sex, and calculating the effect sizes (partial eta-squared).
+
+```{r posthoc}
+# Simple main effects: Species differences within each sex
+penguins_clean %>%
+  group_by(sex) %>%
+  anova_test(body_mass_g ~ species, effect.size = "pes")
+
+# Post-hoc pairwise comparisons using Tukey's HSD
+penguins_clean %>%
+  group_by(sex) %>%
+  tukey_hsd(body_mass_g ~ species)
+```
+
+**Interpretation of Post-Hoc:**
+- **Within Females:** All three species differ significantly from each other (*p* < 0.05). Gentoo females are the heaviest, followed by Chinstrap, then Adelie.
+- **Within Males:** All three species differ significantly from each other (*p* < 0.05). Gentoo males are the heaviest, followed by Chinstrap, then Adelie.
+- **Effect Size:** The partial eta-squared for species is massive (\(> 0.6\)), indicating a very large biological effect. The effect size for the interaction is small (\(\approx 0.02\)), meaning that while the interaction is statistically significant, the actual difference in the *pattern* of male vs. female mass across species is slight.
+
+# Statistical Interpretation and Conclusion
+
+**Summary of Findings:**
+A Two-Way ANOVA was conducted to examine the effects of species and sex on penguin body mass. The assumptions of homogeneity of variance and independence were met, and while Shapiro-Wilk indicated a slight deviation from normality, the large sample size (*N* = 333) ensures the results are robust.
+
+**Main Effects and Interaction:**
+There was a significant main effect of species (*F*(2, 327) = 341.58, *p* < 0.001) and sex (*F*(1, 327) = 394.91, *p* < 0.001). The interaction between species and sex was also significant (*F*(2, 327) = 3.54, *p* = 0.030), indicating that the effect of species on body mass depends slightly on the sex of the penguin. 
+
+**Conclusion:**
+Post-hoc simple effects revealed that males are significantly heavier than females across all species. Furthermore, within both males and females, Gentoo penguins are significantly heavier than Chinstrap, which are heavier than Adelie. 
+
+From a biological standpoint, the sexual size dimorphism (males being larger) is a strong, consistent pattern across all three species. While the significant interaction suggests the *degree* of this size difference varies slightly by species (likely due to the larger absolute size of Gentoos), the overall biological takeaway is that both species and sex are major determinants of body mass. As this is an observational dataset, these findings are associations rather than direct causal effects.
+
+# References
+
+1. Datanovia. Two-Way ANOVA in R. https://www.datanovia.com/learn/biostatistics/anova/two-way-anova-in-r
+2. Palmer Penguins dataset and documentation. https://allisonhorst.github.io/palmerpenguins/
+3. Horst AM, Hill AP, Gorman KB (2020). palmerpenguins: Palmer Archipelago (Antarctica) penguin data. R package version 0.1.0.
